@@ -1,0 +1,55 @@
+# Open Source LLMs for Agentic AI - Requirements
+# =================================================
+# Install all: pip install -r requirements.txt
+# Minimal install (Ollama only): pip install ollama langchain-ollama
+
+# ── Core ──────────────────────────────────────────────────────────────────────
+ollama>=0.2.0                    # Ollama Python SDK
+langchain-ollama>=0.1.0          # LangChain + Ollama integration
+python-dotenv>=1.0.0             # .env file support
+
+# ── HuggingFace ───────────────────────────────────────────────────────────────
+transformers>=4.40.0             # HuggingFace Transformers
+accelerate>=0.30.0               # Multi-GPU / device mapping
+bitsandbytes>=0.43.0             # 4-bit / 8-bit quantization (Linux/WSL)
+sentencepiece>=0.2.0             # Tokenizer for many models
+
+# ── SmolAgents ────────────────────────────────────────────────────────────────
+smolagents>=0.1.0                # HuggingFace official agent framework
+
+# ── Local Embeddings ──────────────────────────────────────────────────────────
+sentence-transformers>=3.0.0     # Local embedding models (BGE, nomic, etc.)
+chromadb>=0.5.0                  # Local vector store (persistent)
+
+# ── Document Processing ───────────────────────────────────────────────────────
+pypdf>=4.0.0                     # PDF text extraction
+docx2txt>=0.8                    # DOCX text extraction
+
+# ── Fine-Tuning ───────────────────────────────────────────────────────────────
+peft>=0.11.0                     # LoRA / PEFT adapters
+trl>=0.9.0                       # SFT Trainer for fine-tuning
+datasets>=2.19.0                 # HuggingFace Datasets
+
+# ── Production Serving ────────────────────────────────────────────────────────
+# vllm>=0.5.0                    # High-throughput LLM server (Linux only)
+#                                # Install separately: pip install vllm
+
+# ── LangChain Integrations ────────────────────────────────────────────────────
+langchain>=0.2.0
+langchain-community>=0.2.0
+langchain-openai>=0.1.0          # For hybrid local+cloud setups
+
+# ── Optional: Experiment Tracking ─────────────────────────────────────────────
+# wandb>=0.17.0                  # Weights & Biases for fine-tuning metrics
+
+# ── Optional: GPU (install separately, match your CUDA version) ───────────────
+# torch>=2.3.0  --index-url https://download.pytorch.org/whl/cu121  # CUDA 12.1
+# torch>=2.3.0  --index-url https://download.pytorch.org/whl/cu118  # CUDA 11.8
+# torch>=2.3.0  --index-url https://download.pytorch.org/whl/cpu    # CPU only
+
+# ── Notes ─────────────────────────────────────────────────────────────────────
+# 1. bitsandbytes requires Linux or WSL2 on Windows
+# 2. vllm requires Linux and CUDA GPU
+# 3. For CPU-only inference: use Ollama (best) or transformers without GPU
+# 4. HF_TOKEN env var needed for gated models (Llama 3, etc.)
+#    Get one at: https://huggingface.co/settings/tokens

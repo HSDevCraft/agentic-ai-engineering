@@ -1,0 +1,171 @@
+# =============================================================================
+# Python
+# =============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+develop-eggs/
+.installed.cfg
+lib/
+lib64/
+*.pyc
+*.pyo
+
+# Virtual Environments
+venv/
+.venv/
+env/
+.env/
+ENV/
+env.bak/
+venv.bak/
+.python-version
+
+# Distribution
+.eggs/
+*.dist-info/
+
+# =============================================================================
+# Environment & Secrets — NEVER COMMIT THESE
+# =============================================================================
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets.json
+secrets.yaml
+secrets.yml
+
+# =============================================================================
+# Jupyter
+# =============================================================================
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+profile_default/
+ipython_config.py
+
+# =============================================================================
+# ML / AI Artifacts
+# =============================================================================
+# Model weights
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.gguf
+*.ggml
+*.onnx
+
+# Training outputs
+runs/
+logs/
+checkpoints/
+outputs/
+results/
+wandb/
+mlruns/
+lightning_logs/
+
+# Vector DB local storage
+chroma_db/
+.chroma/
+faiss_index/
+*.faiss
+*.annoy
+
+# =============================================================================
+# Data
+# =============================================================================
+data/raw/
+data/processed/
+*.csv
+*.parquet
+*.jsonl
+*.arrow
+*.pkl
+*.pickle
+
+# Keep sample data
+!data/samples/
+!**/sample_*.csv
+
+# =============================================================================
+# IDE & OS
+# =============================================================================
+# VSCode
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.nfs*
+
+# =============================================================================
+# Testing & Coverage
+# =============================================================================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+.hypothesis/
+.tox/
+nosetests.xml
+test-results/
+
+# =============================================================================
+# Documentation
+# =============================================================================
+docs/_build/
+site/
+.mkdocs-cache/
+
+# =============================================================================
+# Docker
+# =============================================================================
+docker-compose.override.yml
+
+# =============================================================================
+# Node (if any frontend)
+# =============================================================================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# =============================================================================
+# Temporary & Cache
+# =============================================================================
+*.tmp
+*.temp
+*.swp
+*.swo
+.cache/
+tmp/
+temp/
