@@ -20,13 +20,27 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from langchain_core.messages import HumanMessage
-from langchain.text_splitter import RecursiveCharacterTextSplitter
-from pydantic import BaseModel, Field
-from dotenv import load_dotenv
+try:
+    from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+    from langchain_core.messages import HumanMessage
+    from langchain.text_splitter import RecursiveCharacterTextSplitter
+    HAS_LANGCHAIN = True
+except ImportError:
+    HAS_LANGCHAIN = False
+    ChatOpenAI = OpenAIEmbeddings = HumanMessage = None
+    RecursiveCharacterTextSplitter = None
+    print("Note: LangChain not installed. Run: pip install langchain langchain-openai")
+try:
+    from pydantic import BaseModel, Field
+except ImportError:
+    BaseModel = object
+    def Field(*a, **kw): return None
 
-load_dotenv()
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 
 # =============================================================================

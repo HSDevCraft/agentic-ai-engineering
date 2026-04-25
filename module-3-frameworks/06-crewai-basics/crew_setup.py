@@ -7,12 +7,25 @@ Think of it as assembling a team where each member has a specific role.
 """
 
 import os
-from dotenv import load_dotenv
 
-from crewai import Agent, Task, Crew, Process
-from crewai_tools import SerperDevTool, WebsiteSearchTool
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
-load_dotenv()
+try:
+    from crewai import Agent, Task, Crew, Process
+    HAS_CREWAI = True
+except ImportError:
+    HAS_CREWAI = False
+    print("Note: CrewAI not installed. Run: pip install crewai")
+    Agent = Task = Crew = Process = None
+
+try:
+    from crewai_tools import SerperDevTool, WebsiteSearchTool
+except ImportError:
+    SerperDevTool = WebsiteSearchTool = None
 
 
 # =============================================================================

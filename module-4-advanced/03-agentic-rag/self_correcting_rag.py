@@ -7,16 +7,27 @@ the system to evaluate, correct, and improve its own responses.
 """
 
 import os
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from dataclasses import dataclass, field
-from openai import OpenAI
-from dotenv import load_dotenv
-import chromadb
-from chromadb.utils import embedding_functions
 
-load_dotenv()
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _client = None
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+try:
+    import chromadb
+    from chromadb.utils import embedding_functions
+    HAS_CHROMADB = True
+except ImportError:
+    HAS_CHROMADB = False
+    chromadb = None
+    print("Note: chromadb not installed. Run: pip install chromadb")
+
+client = _client  # backward compat
 
 
 # =============================================================================

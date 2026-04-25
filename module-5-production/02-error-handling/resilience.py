@@ -15,13 +15,26 @@ from datetime import datetime, timedelta
 from functools import wraps
 from enum import Enum
 import logging
-from tenacity import (
-    retry,
-    stop_after_attempt,
-    wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log
-)
+
+try:
+    from tenacity import (
+        retry,
+        stop_after_attempt,
+        wait_exponential,
+        retry_if_exception_type,
+        before_sleep_log
+    )
+    HAS_TENACITY = True
+except ImportError:
+    HAS_TENACITY = False
+    # Minimal stub so module still loads
+    def retry(*args, **kwargs):
+        def decorator(fn): return fn
+        return decorator
+    def stop_after_attempt(n): return None
+    def wait_exponential(**kwargs): return None
+    def retry_if_exception_type(*args): return None
+    def before_sleep_log(*args): return None
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

@@ -13,14 +13,26 @@ import os
 from typing import TypedDict, Annotated, Literal, Optional
 from dataclasses import dataclass
 from enum import Enum
-from dotenv import load_dotenv
 
-from langgraph.graph import StateGraph, END
-from langgraph.graph.message import add_messages
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
-load_dotenv()
+try:
+    from langgraph.graph import StateGraph, END
+    from langgraph.graph.message import add_messages
+    from langchain_openai import ChatOpenAI
+    from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
+    HAS_LANGGRAPH = True
+except ImportError:
+    HAS_LANGGRAPH = False
+    StateGraph = object
+    END = "__end__"
+    def add_messages(a, b): return a + b
+    BaseMessage = HumanMessage = AIMessage = SystemMessage = dict
+    ChatOpenAI = None
 
 
 # =============================================================================

@@ -2,16 +2,35 @@
 Module 1.2: LLM Fundamentals - Prompting Basics
 ================================================
 
-This file demonstrates effective prompting strategies for agentic AI systems.
+Demonstrates effective prompting strategies for agentic AI systems:
+  - Zero-shot, few-shot, chain-of-thought prompting
+  - Role-based system prompts
+  - Structured output (JSON mode)
+  - Token counting and cost estimation
+
+LocalDemos (no API key needed):
+  - Token estimation
+  - Prompt template builder
+  - Cost calculator
+  - Prompt quality analyzer
+
+Set OPENAI_API_KEY in .env for full LLM demos.
 """
 
 import os
-from openai import OpenAI
-from dotenv import load_dotenv
+import re
+import json
+from typing import Dict, List, Optional, Any
 
-load_dotenv()
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _client = None
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = _client  # backward compat
 
 
 # =============================================================================
@@ -287,9 +306,201 @@ def main():
     print("-" * 50)
     user_input = "I want to book a flight to New York next week"
     print(f"Input: {user_input}")
-    # Uncomment to run with API:
-    # print(structured_json_output(user_input))
+    if _client:
+        print(structured_json_output(user_input))
+    else:
+        print("[Set OPENAI_API_KEY to run]")
+
+
+# =============================================================================
+# 7. Local Demos — No API Key Needed
+# =============================================================================
+
+def estimate_tokens(text: str) -> int:
+    """
+    Rough token estimate for cost planning.
+    Rule: ~4 characters per token for English text.
+    For exact counts, use tiktoken library.
+    """
+    return max(1, len(text) // 4)
+
+
+def estimate_cost(
+    system_prompt: str,
+    user_message: str,
+    expected_output_words: int = 200,
+    model: str = "gpt-4o-mini"
+) -> dict:
+    """
+    Estimate cost before making an API call.
+    Use this to catch accidental large prompts early.
+    """
+    PRICING = {
+        "gpt-4o":       {"input": 0.005, "output": 0.015},
+        "gpt-4o-mini":  {"input": 0.00015, "output": 0.0006},
+        "gpt-4-turbo":  {"input": 0.01, "output": 0.03},
+    }
+    
+    # Estimate token counts
+    input_tokens = estimate_tokens(system_prompt + user_message) + 50  # overhead
+    output_tokens = expected_output_words * 1.3  # words to tokens ratio
+    
+    p = PRICING.get(model, {"input": 0.001, "output": 0.002})
+    cost = (input_tokens * p["input"] + output_tokens * p["output"]) / 1000
+    
+    return {
+        "model": model,
+        "input_tokens_est": int(input_tokens),
+        "output_tokens_est": int(output_tokens),
+        "total_tokens_est": int(input_tokens + output_tokens),
+        "cost_usd_est": f"${cost:.6f}",
+        "cost_per_1000_requests": f"${cost * 1000:.3f}"
+    }
+
+
+def analyze_prompt_quality(prompt: str) -> dict:
+    """
+    Analyze a prompt for common quality issues.
+    No API key needed — purely static analysis.
+    """
+    issues = []
+    suggestions = []
+    score = 100
+    
+    # Check: Does it have a clear role definition?
+    if not any(word in prompt.lower() for word in ["you are", "act as", "your role", "your job"]):
+        issues.append("No role definition")
+        suggestions.append("Add 'You are a [role]...' at the start")
+        score -= 15
+    
+    # Check: Does it specify output format?
+    format_words = ["json", "list", "bullet", "format", "respond with", "output"]
+    if not any(word in prompt.lower() for word in format_words):
+        issues.append("No output format specified")
+        suggestions.append("Specify format: 'Respond in JSON', 'Use bullet points', etc.")
+        score -= 10
+    
+    # Check: Is it too short (likely vague)?
+    if len(prompt.split()) < 20:
+        issues.append("Prompt is very short (likely too vague)")
+        suggestions.append("Add more context and specific instructions")
+        score -= 20
+    
+    # Check: Does it have constraints?
+    constraint_words = ["do not", "don't", "never", "always", "must", "should", "only"]
+    if not any(word in prompt.lower() for word in constraint_words):
+        suggestions.append("Consider adding constraints (e.g., 'Always cite sources')")
+    
+    # Check: Does it handle edge cases?
+    if "if" not in prompt.lower() and "when" not in prompt.lower():
+        suggestions.append("Consider adding edge case handling (e.g., 'If unsure, say...')")
+    
+    return {
+        "score": max(0, score),
+        "grade": "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 60 else "D",
+        "issues": issues,
+        "suggestions": suggestions,
+        "word_count": len(prompt.split()),
+        "token_estimate": estimate_tokens(prompt)
+    }
+
+
+def build_agent_prompt(
+    role: str,
+    goal: str,
+    tools: List[str],
+    constraints: List[str],
+    output_format: str = "plain text"
+) -> str:
+    """
+    Build a well-structured agent system prompt from components.
+    
+    This template ensures all key sections are present:
+    role, goal, tools, constraints, output format.
+    """
+    tools_section = "\n".join(f"- {t}" for t in tools)
+    constraints_section = "\n".join(f"- {c}" for c in constraints)
+    
+    return f"""You are a {role}.
+
+Your goal: {goal}
+
+Available tools:
+{tools_section}
+
+Constraints:
+{constraints_section}
+
+Output format: {output_format}
+
+When responding:
+1. Think through the problem step by step
+2. Use tools when you need current or specific information
+3. Be concise but complete
+4. If you cannot complete the task, explain why"""
+
+
+def demo_local_utilities():
+    """Demonstrations that run without any API key."""
+    print("\n" + "=" * 60)
+    print("LOCAL UTILITIES (no API key needed)")
+    print("=" * 60)
+    
+    # 1. Token estimation
+    print("\n1. Token Estimation:")
+    texts = [
+        "Hello world",
+        "You are a helpful AI assistant...",
+        "A" * 500,
+    ]
+    for text in texts:
+        print(f"  {repr(text[:40]):45s}: ~{estimate_tokens(text)} tokens")
+    
+    # 2. Cost estimation
+    print("\n2. Cost Estimation:")
+    system_prompt = "You are a helpful assistant that answers questions."
+    user_msg = "Explain quantum computing in simple terms."
+    for model in ["gpt-4o-mini", "gpt-4o"]:
+        est = estimate_cost(system_prompt, user_msg, model=model)
+        print(f"  {model:20s}: {est['cost_usd_est']:10s} ({est['input_tokens_est']} in + {est['output_tokens_est']} out tokens)")
+    
+    # 3. Prompt quality analysis
+    print("\n3. Prompt Quality Analysis:")
+    prompts = [
+        ("Bad prompt", "Help me"),
+        ("OK prompt", "You are a helpful assistant. Answer the user's questions."),
+        ("Good prompt", RESEARCH_AGENT_PROMPT[:200]),
+    ]
+    for name, prompt in prompts:
+        analysis = analyze_prompt_quality(prompt)
+        print(f"\n  {name}:")
+        print(f"    Score: {analysis['score']}/100 (Grade: {analysis['grade']})")
+        if analysis["issues"]:
+            print(f"    Issues: {analysis['issues']}")
+        if analysis["suggestions"]:
+            print(f"    Suggestions: {analysis['suggestions'][:2]}")
+    
+    # 4. Prompt builder
+    print("\n4. Prompt Builder:")
+    prompt = build_agent_prompt(
+        role="Research Analyst",
+        goal="Find and summarise relevant information to answer user questions",
+        tools=["web_search(query)", "get_document(url)", "calculate(expression)"],
+        constraints=["Only cite verified sources", "Never make up facts"],
+        output_format="structured report with citations"
+    )
+    print(f"  Generated prompt ({len(prompt.split())} words, ~{estimate_tokens(prompt)} tokens):")
+    print(f"  {prompt[:200]}...")
+    quality = analyze_prompt_quality(prompt)
+    print(f"  Quality score: {quality['score']}/100 (Grade: {quality['grade']})")
 
 
 if __name__ == "__main__":
-    main()
+    # Local demos always run
+    demo_local_utilities()
+    
+    # API demos run if key is set
+    if _client:
+        main()
+    else:
+        print("\n[Set OPENAI_API_KEY in .env to run LLM-powered demos]")

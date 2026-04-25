@@ -360,17 +360,45 @@ def register_tool(func: Callable) -> Callable:
     category=ToolCategory.CALCULATION
 )
 def calculate(expression: str) -> dict:
-    """Evaluate a mathematical expression safely.
+    """Evaluate a mathematical expression safely using AST (never eval()).
     
     Args:
         expression: Mathematical expression to evaluate (e.g., "2 + 2 * 3")
-    """
-    allowed = set("0123456789+-*/.() ")
-    if not all(c in allowed for c in expression):
-        raise ValueError("Invalid characters in expression")
     
-    result = eval(expression)
-    return {"expression": expression, "result": result}
+    Security: eval() is forbidden. This uses AST parsing with a
+    whitelist of safe operators, preventing code injection.
+    """
+    import ast
+    import operator as op
+    
+    SAFE_OPS = {
+        ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul,
+        ast.Div: op.truediv, ast.Mod: op.mod, ast.Pow: op.pow,
+        ast.UAdd: op.pos, ast.USub: op.neg, ast.FloorDiv: op.floordiv,
+    }
+    
+    def _eval(node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        elif isinstance(node, ast.BinOp):
+            if type(node.op) not in SAFE_OPS:
+                raise ValueError(f"Unsafe operation: {type(node.op).__name__}")
+            l, r = _eval(node.left), _eval(node.right)
+            if isinstance(node.op, ast.Pow) and abs(r) > 100:
+                raise ValueError("Exponent too large")
+            return SAFE_OPS[type(node.op)](l, r)
+        elif isinstance(node, ast.UnaryOp):
+            if type(node.op) not in SAFE_OPS:
+                raise ValueError("Unsafe unary op")
+            return SAFE_OPS[type(node.op)](_eval(node.operand))
+        else:
+            raise ValueError(f"Disallowed node: {type(node).__name__}")
+    
+    if len(expression) > 200:
+        raise ValueError("Expression too long (max 200 chars)")
+    
+    result = _eval(ast.parse(expression, mode='eval').body)
+    return {"expression": expression, "result": round(float(result), 10)}
 
 
 @tool(
@@ -451,44 +479,66 @@ def main():
     registry.register(send_email)
     
     # List all tools
-    print("\n📋 Registered Tools:")
+    print("\nRegistered Tools:")
     print(registry.get_tool_descriptions())
     
     # Get OpenAI schemas
-    print("\n📄 OpenAI Schemas:")
+    print("\nOpenAI Schemas (auto-generated from type hints):")
     schemas = registry.get_schemas()
     for schema in schemas:
-        print(f"  - {schema['function']['name']}")
+        fn = schema['function']
+        req = fn['parameters'].get('required', [])
+        print(f"  - {fn['name']} (required: {req})")
     
-    # Execute tools
-    print("\n🔧 Tool Execution Examples:")
+    # Execute tools — happy path
+    print("\nExecution Examples (Happy Path):")
     print("-" * 40)
     
-    # Calculate
     result = registry.execute("calculate", {"expression": "15 * 3 + 7"})
     print(f"calculate('15 * 3 + 7'): {result.data}")
     
-    # Search
     result = registry.execute("search_web", {"query": "AI agents", "limit": 3})
     print(f"search_web('AI agents', 3): {len(result.data['results'])} results")
     
-    # Get time
     result = registry.execute("get_current_time", {})
     print(f"get_current_time(): {result.data['datetime']}")
     
-    # Execute from JSON (like LLM would send)
-    print("\n🤖 Executing from JSON (LLM format):")
+    # Execute from JSON (as the LLM sends it)
+    print("\nExecuting from JSON (LLM format):")
     json_args = '{"expression": "100 / 4"}'
     result = registry.execute_from_json("calculate", json_args)
-    print(f"Result: {result.to_json()}")
+    print(f"100 / 4 = {result.to_json()}")
     
-    # Error handling
-    print("\n❌ Error Handling:")
-    result = registry.execute("unknown_tool", {})
-    print(f"Unknown tool: {result.error}")
+    # Edge cases and error handling
+    print("\nEdge Cases & Error Handling:")
+    print("-" * 40)
     
-    result = registry.execute("calculate", {})  # Missing required param
-    print(f"Missing param: {result.error}")
+    cases = [
+        ("unknown_tool",   {},                          "Unknown tool"),
+        ("calculate",      {},                          "Missing required param"),
+        ("calculate",      {"expression": "10 / 0"},    "Division by zero"),
+        ("calculate",      {"expression": "2 ** 1000"}, "Exponent too large"),
+        ("calculate",      {"expression": "__import__"},"Code injection attempt"),
+    ]
+    
+    for tool_name, args, description in cases:
+        result = registry.execute(tool_name, args)
+        status = "OK" if result.success else "ERROR"
+        print(f"  [{status}] {description:30s}: {result.error or result.data}")
+    
+    # Confirmation check (dangerous tools)
+    print("\nConfirmation Required Tools:")
+    email_tool = registry.get("send_email")
+    if email_tool and email_tool.requires_confirmation:
+        print(f"  'send_email' requires_confirmation=True")
+        print(f"  In production: pause here for human approval before executing")
+    
+    # Schema filtering by category
+    print("\nSchema Filtering by Category:")
+    calc_tools = registry.list_tools(category=ToolCategory.CALCULATION)
+    print(f"  CALCULATION tools: {calc_tools}")
+    comm_tools = registry.list_tools(category=ToolCategory.COMMUNICATION)
+    print(f"  COMMUNICATION tools: {comm_tools}")
 
 
 if __name__ == "__main__":

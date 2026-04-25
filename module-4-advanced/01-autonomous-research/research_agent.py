@@ -16,11 +16,16 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from openai import OpenAI
-from dotenv import load_dotenv
 
-load_dotenv()
-client = OpenAI()
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _client = None
+
+client = _client  # backward compat
 
 
 # =============================================================================

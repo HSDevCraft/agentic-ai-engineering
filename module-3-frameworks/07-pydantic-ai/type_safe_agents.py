@@ -11,12 +11,34 @@ from typing import List, Dict, Any, Optional, Union, Literal
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from pydantic import BaseModel, Field, validator, root_validator
-from pydantic_ai import Agent, RunContext, ModelRetry
-from pydantic_ai.models.openai import OpenAIModel
-from dotenv import load_dotenv
 
-load_dotenv()
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+try:
+    from pydantic import BaseModel, Field, field_validator
+    # Support both v1 and v2 pydantic
+    try:
+        from pydantic import field_validator as validator
+    except ImportError:
+        from pydantic import validator
+except ImportError:
+    print("Note: pydantic not installed. Run: pip install pydantic")
+    BaseModel = object
+    def Field(*a, **kw): return None
+    validator = lambda *a, **kw: (lambda f: f)
+
+try:
+    from pydantic_ai import Agent, RunContext, ModelRetry
+    from pydantic_ai.models.openai import OpenAIModel
+    HAS_PYDANTIC_AI = True
+except ImportError:
+    HAS_PYDANTIC_AI = False
+    print("Note: pydantic_ai not installed. Run: pip install pydantic-ai")
+    Agent = RunContext = ModelRetry = OpenAIModel = None
 
 
 # =============================================================================

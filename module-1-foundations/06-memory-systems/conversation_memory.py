@@ -12,12 +12,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
-from openai import OpenAI
-from dotenv import load_dotenv
 
-load_dotenv()
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _client = None
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = _client  # backward compat
 
 
 # =============================================================================

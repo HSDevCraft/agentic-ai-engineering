@@ -21,11 +21,15 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from queue import Queue, Empty
 import threading
-from openai import OpenAI
-from dotenv import load_dotenv
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _client = None
 
-load_dotenv()
-client = OpenAI()
+client = _client  # backward compat
 
 
 # =============================================================================

@@ -82,15 +82,48 @@ def search_knowledge_base(query: str) -> dict:
 
 
 def calculate(expression: str) -> dict:
-    """Perform mathematical calculations."""
+    """
+    Perform mathematical calculations using AST (never eval()).
+    
+    SECURITY NOTE: Using eval() with user/LLM-provided expressions is
+    a critical vulnerability. This implementation uses Python's AST parser
+    with a strict whitelist of allowed operations.
+    """
+    import ast
+    import operator as op
+    
+    SAFE_OPS = {
+        ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul,
+        ast.Div: op.truediv, ast.Mod: op.mod, ast.Pow: op.pow,
+        ast.UAdd: op.pos, ast.USub: op.neg, ast.FloorDiv: op.floordiv,
+    }
+    
+    def _safe_eval(node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        elif isinstance(node, ast.BinOp):
+            if type(node.op) not in SAFE_OPS:
+                raise ValueError(f"Operation not allowed: {type(node.op).__name__}")
+            l, r = _safe_eval(node.left), _safe_eval(node.right)
+            if isinstance(node.op, ast.Pow) and abs(r) > 100:
+                raise ValueError("Exponent too large")
+            return SAFE_OPS[type(node.op)](l, r)
+        elif isinstance(node, ast.UnaryOp):
+            if type(node.op) not in SAFE_OPS:
+                raise ValueError(f"Unary op not allowed")
+            return SAFE_OPS[type(node.op)](_safe_eval(node.operand))
+        else:
+            raise ValueError(f"Disallowed expression type: {type(node).__name__}")
+    
     try:
-        allowed = set("0123456789+-*/.() ")
-        if not all(c in allowed for c in expression):
-            return {"error": "Invalid characters in expression"}
-        result = eval(expression)
-        return {"expression": expression, "result": round(result, 6)}
-    except Exception as e:
-        return {"error": str(e)}
+        if len(expression) > 200:
+            return {"error": "Expression too long"}
+        result = _safe_eval(ast.parse(expression, mode='eval').body)
+        return {"expression": expression, "result": round(float(result), 10)}
+    except ZeroDivisionError:
+        return {"error": "Division by zero"}
+    except (ValueError, SyntaxError) as e:
+        return {"error": f"Invalid expression: {e}"}
 
 
 def get_weather(location: str) -> dict:
@@ -213,21 +246,24 @@ def get_tool_descriptions() -> str:
 
 class ReActAgent:
     """
-    ReAct Agent that combines reasoning and acting.
-    
-    The agent follows a Thought → Action → Observation loop until
-    it has enough information to provide a final answer.
+    Production ReAct Agent with:
+    - Loop detection (prevents same action repeated)
+    - Scratchpad compression (prevents context overflow)
+    - Cost tracking per run
+    - Configurable verbosity
     """
     
     def __init__(
         self,
-        model: str = "gpt-4-turbo-preview",
+        model: str = "gpt-4o-mini",
         max_iterations: int = 10,
-        verbose: bool = True
+        verbose: bool = True,
+        max_scratchpad_chars: int = 6000  # Compress scratchpad above this
     ):
         self.model = model
         self.max_iterations = max_iterations
         self.verbose = verbose
+        self.max_scratchpad_chars = max_scratchpad_chars
         self.steps: list[AgentStep] = []
     
     def _build_system_prompt(self) -> str:
@@ -290,90 +326,144 @@ class ReActAgent:
             return AgentObservation(tool=tool_name, result=None, error=str(e))
     
     def _format_scratchpad(self) -> str:
-        """Format the agent's previous steps as a scratchpad."""
-        scratchpad = []
+        """
+        Format previous steps as a scratchpad for the next LLM call.
         
+        Compression: If scratchpad exceeds max_scratchpad_chars, keep only
+        the last 3 steps verbatim and summarise earlier ones.
+        This prevents context overflow in long-running agents.
+        """
+        lines = []
         for step in self.steps:
-            scratchpad.append(f"Thought: {step.thought}")
-            
+            lines.append(f"Thought: {step.thought}")
             if step.action:
-                scratchpad.append(f"Action: {step.action.tool}")
-                scratchpad.append(f"Action Input: {json.dumps(step.action.tool_input)}")
-            
+                lines.append(f"Action: {step.action.tool}")
+                lines.append(f"Action Input: {json.dumps(step.action.tool_input)}")
             if step.observation:
-                if step.observation.error:
-                    scratchpad.append(f"Observation: Error - {step.observation.error}")
-                else:
-                    scratchpad.append(f"Observation: {json.dumps(step.observation.result)}")
+                obs = (f"Error - {step.observation.error}" if step.observation.error
+                       else json.dumps(step.observation.result))
+                # Truncate long observations (tool returning huge results)
+                if len(obs) > 500:
+                    obs = obs[:500] + "...[truncated]"
+                lines.append(f"Observation: {obs}")
         
-        return "\n".join(scratchpad)
+        full = "\n".join(lines)
+        
+        # Compress if too long
+        if len(full) > self.max_scratchpad_chars:
+            # Keep last 3 steps verbatim
+            recent_steps = self.steps[-3:]
+            recent_lines = []
+            for step in recent_steps:
+                recent_lines.append(f"Thought: {step.thought}")
+                if step.action:
+                    recent_lines.append(f"Action: {step.action.tool}")
+                    recent_lines.append(f"Action Input: {json.dumps(step.action.tool_input)}")
+                if step.observation:
+                    obs = (f"Error - {step.observation.error}" if step.observation.error
+                           else str(step.observation.result)[:300])
+                    recent_lines.append(f"Observation: {obs}")
+            
+            summary = f"[Earlier steps summary: Searched {len(self.steps)-3} times, "\
+                      f"used tools: {list(set(s.action.tool for s in self.steps[:-3] if s.action))}]"
+            return summary + "\n" + "\n".join(recent_lines)
+        
+        return full
+    
+    def _detect_loop(self) -> bool:
+        """
+        Detect if the agent is repeating the same action.
+        Returns True if a loop is detected (last 3 actions are identical).
+        """
+        if len(self.steps) < 3:
+            return False
+        
+        last_3 = [s.action for s in self.steps[-3:] if s.action]
+        if len(last_3) < 3:
+            return False
+        
+        # Check if all 3 actions are the same tool with same args
+        return (
+            last_3[0].tool == last_3[1].tool == last_3[2].tool and
+            last_3[0].tool_input == last_3[1].tool_input
+        )
     
     def run(self, user_input: str) -> AgentResponse:
         """
-        Run the agent on a user input.
+        Run the ReAct agent loop.
         
-        Returns an AgentResponse with the final output and all steps taken.
+        Returns AgentResponse with final output and all reasoning steps.
+        Safety features: max_iterations, loop detection, scratchpad compression.
         """
         self.steps = []
         total_tokens = 0
         
         if self.verbose:
-            print("\n" + "=" * 60)
-            print(f"🤖 ReAct Agent Processing: {user_input}")
-            print("=" * 60)
+            print(f"\nReAct Agent | Query: {user_input[:80]}")
+            print("-" * 60)
         
         for iteration in range(self.max_iterations):
-            if self.verbose:
-                print(f"\n--- Iteration {iteration + 1} ---")
             
-            # Build messages
+            # SAFETY: Loop detection — stop if repeating same action 3× in a row
+            if self._detect_loop():
+                loop_msg = ("Loop detected: same action repeated 3 times. "
+                            "Please try rephrasing your question.")
+                if self.verbose:
+                    print(f"\n[LOOP DETECTED] Stopping agent.")
+                return AgentResponse(
+                    output=loop_msg,
+                    steps=self.steps,
+                    total_tokens=total_tokens,
+                    success=False
+                )
+            
+            # Build messages (scratchpad may be compressed for long runs)
             messages = [
                 {"role": "system", "content": self._build_system_prompt()},
                 {"role": "user", "content": user_input}
             ]
             
-            # Add scratchpad if we have previous steps
             scratchpad = self._format_scratchpad()
             if scratchpad:
                 messages.append({"role": "assistant", "content": scratchpad})
-                messages.append({"role": "user", "content": "Continue."})
+                messages.append({"role": "user", "content": "Continue reasoning."})
             
-            # Get LLM response
+            # LLM call with stop sequences to keep output clean
             response = client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                temperature=0.3,
-                max_tokens=1000
+                temperature=0.1,    # Low temp for reliable format adherence
+                max_tokens=800,     # Enough for reasoning + action
+                stop=["Observation:"]  # Stop before generating fake observations
             )
             
             total_tokens += response.usage.total_tokens
-            llm_output = response.choices[0].message.content
+            llm_output = response.choices[0].message.content or ""
             
             if self.verbose:
-                print(f"\n📝 LLM Output:\n{llm_output}")
+                print(f"\n[Step {iteration+1}]\n{llm_output.strip()}")
             
-            # Parse response
             thought, action, action_input = self._parse_response(llm_output)
-            
-            # Create step
             step = AgentStep(thought=thought)
             
-            # Check for final answer
-            if action and action.lower() == "final answer":
-                final_answer = action_input.get("input", str(action_input)) if action_input else thought
-                
-                if self.verbose:
-                    print(f"\n✅ Final Answer: {final_answer}")
-                
+            # Done: final answer
+            if action and action.lower() in ("final answer", "final_answer"):
+                final_answer = (
+                    action_input.get("input", str(action_input))
+                    if action_input else thought
+                )
                 self.steps.append(step)
+                if self.verbose:
+                    print(f"\nFinal Answer: {final_answer}")
                 return AgentResponse(
                     output=final_answer,
                     steps=self.steps,
-                    total_tokens=total_tokens
+                    total_tokens=total_tokens,
+                    success=True
                 )
             
-            # Execute tool if action specified
-            if action and action_input:
+            # Execute tool
+            if action and action_input is not None:
                 step.action = AgentAction(
                     tool=action,
                     tool_input=action_input,
@@ -381,22 +471,28 @@ class ReActAgent:
                 )
                 
                 if self.verbose:
-                    print(f"\n🔧 Executing: {action}({action_input})")
+                    args_str = json.dumps(action_input, separators=(',', ':'))[:80]
+                    print(f"  --> Tool: {action}({args_str})")
                 
                 observation = self._execute_tool(action, action_input)
                 step.observation = observation
                 
                 if self.verbose:
-                    if observation.error:
-                        print(f"❌ Error: {observation.error}")
-                    else:
-                        print(f"📊 Result: {observation.result}")
+                    obs_str = observation.error or str(observation.result)[:100]
+                    status = "ERROR" if observation.error else "OK"
+                    print(f"  [{status}] {obs_str}")
+            else:
+                # No action parsed — model may be confused
+                # Inject a reminder about the format
+                step.observation = AgentObservation(
+                    tool="system",
+                    result="No action detected. Remember to use the format: Thought/Action/Action Input",
+                )
             
             self.steps.append(step)
         
-        # Max iterations reached
         return AgentResponse(
-            output="I apologize, but I couldn't complete the task within the allowed iterations.",
+            output=f"Could not complete task in {self.max_iterations} iterations.",
             steps=self.steps,
             total_tokens=total_tokens,
             success=False
@@ -407,46 +503,161 @@ class ReActAgent:
 # 5. Demonstration
 # =============================================================================
 
+# =============================================================================
+# 5. Tool-Only Mode (Production Alternative to Text-Based ReAct)
+# =============================================================================
+
+class FunctionCallingAgent:
+    """
+    Modern alternative to text-based ReAct using native function calling.
+    
+    WHY THIS IS BETTER IN PRODUCTION:
+    - Native function calling is more reliable (no string parsing)
+    - Parallel tool calls (call weather + calculate simultaneously)
+    - Model is fine-tuned for this format
+    - No format errors, no scratchpad management
+    
+    WHEN TO USE TEXT-BASED REACT INSTEAD:
+    - Models without native function calling support
+    - Fine-tuning: text format is easier to create training data for
+    - Educational purposes (visible reasoning traces)
+    """
+    
+    def __init__(self, model: str = "gpt-4o-mini", max_iterations: int = 10):
+        self.model = model
+        self.max_iterations = max_iterations
+        self.system_prompt = """You are a helpful assistant. Use tools when needed.
+        Think step by step. Use parallel tool calls when information is independent."""
+    
+    def run(self, user_input: str) -> AgentResponse:
+        """Run using native function calling API."""
+        
+        # Convert TOOLS dict to OpenAI format
+        openai_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": spec["description"],
+                    "parameters": spec["parameters"]
+                }
+            }
+            for name, spec in TOOLS.items()
+        ]
+        
+        messages = [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": user_input}
+        ]
+        
+        steps = []
+        total_tokens = 0
+        
+        for _ in range(self.max_iterations):
+            response = client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                tools=openai_tools,
+                tool_choice="auto"
+            )
+            
+            msg = response.choices[0].message
+            total_tokens += response.usage.total_tokens
+            
+            if not msg.tool_calls:  # Done
+                return AgentResponse(
+                    output=msg.content or "",
+                    steps=steps,
+                    total_tokens=total_tokens,
+                    success=True
+                )
+            
+            messages.append(msg.model_dump(exclude_none=False))
+            
+            for tc in msg.tool_calls:
+                name = tc.function.name
+                try:
+                    args = json.loads(tc.function.arguments)
+                except json.JSONDecodeError:
+                    args = {}
+                
+                result = TOOLS[name]["function"](**args) if name in TOOLS else {"error": "Unknown tool"}
+                
+                step = AgentStep(
+                    thought=f"Called {name}",
+                    action=AgentAction(tool=name, tool_input=args, reasoning=""),
+                    observation=AgentObservation(tool=name, result=result)
+                )
+                steps.append(step)
+                
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": json.dumps(result)
+                })
+        
+        return AgentResponse(
+            output="Max iterations reached",
+            steps=steps,
+            total_tokens=total_tokens,
+            success=False
+        )
+
+
+# =============================================================================
+# 6. Demonstrations
+# =============================================================================
+
+def demo_tool_logic():
+    """Demo 1: Test tools locally without API key."""
+    print("=" * 60)
+    print("DEMO 1: Tool Logic (no API key needed)")
+    print("=" * 60)
+    
+    print("\nCalculator tests:")
+    for expr, label in [
+        ("15 * 23 + 7",   "Basic arithmetic"),
+        ("(10 + 5) / 3",  "Division"),
+        ("2 ** 1000",      "Large exponent — blocked"),
+        ("__import__",     "Injection — blocked"),
+    ]:
+        result = calculate(expr)
+        print(f"  {label:30s}: {result}")
+    
+    print("\nWeather tool:")
+    for city in ["Tokyo", "London", "Paris"]:
+        print(f"  {city}: {get_weather(city)}")
+
+
 def main():
-    """Demonstrate the ReAct agent."""
+    print("=" * 60)
+    print("ReAct AGENT — PRODUCTION IMPLEMENTATION")
+    print("=" * 60)
     
-    agent = ReActAgent(verbose=True)
+    # Always run tool logic demo (no API needed)
+    demo_tool_logic()
     
-    # Test queries
-    test_queries = [
-        "What is the weather in Tokyo and how does it compare to London?",
-        "Calculate 25% of 340 and tell me about Python programming.",
-        "What is 15 * 23 + 7?",
-    ]
+    if not os.getenv("OPENAI_API_KEY"):
+        print("\n[Set OPENAI_API_KEY to run agent demos]")
+        return
     
-    print("\n" + "=" * 70)
-    print("ReAct AGENT DEMONSTRATION")
-    print("=" * 70)
+    # Demo: Text-based ReAct
+    print("\n" + "=" * 60)
+    print("DEMO 2: Text-Based ReAct Agent")
+    print("=" * 60)
+    react_agent = ReActAgent(model="gpt-4o-mini", verbose=True)
+    result = react_agent.run("What is the weather in Tokyo and what is 25% of the temperature in Fahrenheit?")
+    print(f"\nResult: {result.output}")
+    print(f"Steps: {len(result.steps)}, Tokens: {result.total_tokens}")
     
-    # Run first query as demo
-    query = test_queries[0]
-    
-    # Uncomment to run with API:
-    # response = agent.run(query)
-    # print(f"\n📋 Summary:")
-    # print(f"   Output: {response.output}")
-    # print(f"   Steps: {len(response.steps)}")
-    # print(f"   Tokens: {response.total_tokens}")
-    
-    print("\n[Uncomment the agent.run() call and add your API key to run]")
-    
-    # Show what the agent would do
-    print("\n📝 Example Query:", query)
-    print("\n🔄 Expected Flow:")
-    print("   1. Thought: Need to get weather for both cities")
-    print("   2. Action: get_weather({location: 'Tokyo'})")
-    print("   3. Observation: {temp: 28, condition: 'Cloudy'}")
-    print("   4. Thought: Got Tokyo, now need London")
-    print("   5. Action: get_weather({location: 'London'})")
-    print("   6. Observation: {temp: 15, condition: 'Rainy'}")
-    print("   7. Thought: Have both, can compare")
-    print("   8. Action: Final Answer")
-    print("   9. Output: Comparison of weather in both cities")
+    # Demo: Function calling (faster, more reliable)
+    print("\n" + "=" * 60)
+    print("DEMO 3: Function Calling Agent (production recommended)")
+    print("=" * 60)
+    fc_agent = FunctionCallingAgent(model="gpt-4o-mini")
+    result = fc_agent.run("Compare weather in Tokyo and London, then calculate 15% of their average temperature.")
+    print(f"\nResult: {result.output}")
+    print(f"Steps: {len(result.steps)}, Tokens: {result.total_tokens}")
 
 
 if __name__ == "__main__":

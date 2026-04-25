@@ -19,13 +19,26 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 
-from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
-from langchain_core.prompts import ChatPromptTemplate
-from pydantic import BaseModel, Field
-from dotenv import load_dotenv
+try:
+    from langchain_openai import ChatOpenAI
+    from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+    from langchain_core.prompts import ChatPromptTemplate
+    HAS_LANGCHAIN = True
+except ImportError:
+    HAS_LANGCHAIN = False
+    ChatOpenAI = HumanMessage = AIMessage = SystemMessage = ChatPromptTemplate = None
 
-load_dotenv()
+try:
+    from pydantic import BaseModel, Field
+except ImportError:
+    BaseModel = object
+    def Field(*a, **kw): return None
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 
 # =============================================================================

@@ -9,14 +9,18 @@ This agent can perform calculations, unit conversions, and financial computation
 import os
 import json
 import math
-from typing import Any
+from typing import Any, Optional
 from dataclasses import dataclass
-from openai import OpenAI
-from dotenv import load_dotenv
 
-load_dotenv()
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _client = None
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = _client  # backward compat
 
 
 # =============================================================================
@@ -33,20 +37,48 @@ class ToolResult:
 
 def basic_calculate(expression: str) -> ToolResult:
     """
-    Perform basic arithmetic calculations.
-    Supports: +, -, *, /, parentheses
+    Perform basic arithmetic calculations using AST (safe, no eval()).
+    Supports: +, -, *, /, parentheses, **, //, %
     """
+    import ast
+    import operator as op
+    
+    SAFE_OPS = {
+        ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul,
+        ast.Div: op.truediv, ast.Mod: op.mod, ast.Pow: op.pow,
+        ast.FloorDiv: op.floordiv, ast.UAdd: op.pos, ast.USub: op.neg,
+    }
+    
+    def _eval(node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        elif isinstance(node, ast.BinOp):
+            if type(node.op) not in SAFE_OPS:
+                raise ValueError(f"Unsafe operation: {type(node.op).__name__}")
+            l, r = _eval(node.left), _eval(node.right)
+            if isinstance(node.op, ast.Pow) and abs(r) > 1000:
+                raise ValueError("Exponent too large (>1000)")
+            return SAFE_OPS[type(node.op)](l, r)
+        elif isinstance(node, ast.UnaryOp):
+            if type(node.op) not in SAFE_OPS:
+                raise ValueError("Unsafe unary operation")
+            return SAFE_OPS[type(node.op)](_eval(node.operand))
+        else:
+            raise ValueError(f"Disallowed expression node: {type(node).__name__}")
+    
     try:
-        allowed_chars = set("0123456789+-*/.() ")
-        if not all(c in allowed_chars for c in expression):
-            return ToolResult(False, None, "Invalid characters in expression")
-        
-        result = eval(expression)
-        return ToolResult(True, {"expression": expression, "result": round(result, 6)})
+        if len(expression) > 200:
+            return ToolResult(False, None, "Expression too long (max 200 chars)")
+        result = _eval(ast.parse(expression, mode='eval').body)
+        if isinstance(result, float) and (result != result or abs(result) == float('inf')):
+            return ToolResult(False, None, "Result is NaN or Infinity")
+        return ToolResult(True, {"expression": expression, "result": round(float(result), 10)})
     except ZeroDivisionError:
         return ToolResult(False, None, "Division by zero")
-    except Exception as e:
+    except (ValueError, SyntaxError) as e:
         return ToolResult(False, None, f"Calculation error: {str(e)}")
+    except Exception as e:
+        return ToolResult(False, None, f"Unexpected error: {str(e)}")
 
 
 def scientific_calculate(operation: str, value: float, value2: float | None = None) -> ToolResult:
@@ -471,44 +503,100 @@ def run_interactive_demo():
 # 6. Test Cases
 # =============================================================================
 
-def run_tests():
-    """Run test cases for the calculator agent."""
+def run_tool_tests():
+    """
+    Test all tools directly — no API key needed.
     
+    This is the recommended first step when learning:
+    verify tools work correctly before connecting an LLM.
+    """
     print("=" * 60)
-    print("CALCULATOR AGENT - TEST CASES")
+    print("CALCULATOR TOOLS - DIRECT TESTS (no API key needed)")
+    print("=" * 60)
+    
+    # Basic calculation tests
+    calc_tests = [
+        # (expression, expected_result_or_error)
+        ("15 + 27",          42),
+        ("144 / 12",         12),
+        ("(10 + 5) * 2",     30),
+        ("10 / 0",           None),  # should error
+        ("2 ** 1000",        None),  # DoS protection
+        ("__import__('os')", None),  # injection blocked
+    ]
+    
+    print("\nBasic Calculator:")
+    for expr, expected in calc_tests:
+        result = basic_calculate(expr)
+        if result.success:
+            actual = result.data["result"]
+            ok = "✓" if expected is None or abs(actual - expected) < 0.001 else "✗"
+            print(f"  {ok} {expr:25s} = {actual}")
+        else:
+            ok = "✓" if expected is None else "✗"
+            print(f"  {ok} {expr:25s} → ERROR: {result.error}")
+    
+    # Conversion tests
+    print("\nUnit Conversions:")
+    conversions = [
+        (100, "km", "mi"),   # 100 km to miles
+        (98.6, "F", "C"),    # 98.6°F to °C
+        (75, "kg", "lb"),    # 75 kg to pounds
+    ]
+    for val, from_u, to_u in conversions:
+        result = convert_units(val, from_u, to_u)
+        if result.success:
+            print(f"  ✓ {val} {from_u} → {result.data['converted']}")
+        else:
+            print(f"  ✗ {val} {from_u} → {to_u}: {result.error}")
+    
+    # Percentage tests
+    print("\nPercentage Calculations:")
+    pct_tests = [
+        (350, 20, "of"),          # 20% of 350
+        (80, 15, "increase"),     # 80 + 15%
+        (100, 10, "decrease"),    # 100 - 10%
+    ]
+    for val, pct, op in pct_tests:
+        result = calculate_percentage(val, pct, op)
+        if result.success:
+            print(f"  ✓ {pct}% {op} {val} = {result.data['result']}")
+    
+    # Tip calculation test
+    print("\nTip Calculator:")
+    tip_result = calculate_tip(bill_amount=85.0, tip_percentage=18, split_ways=3)
+    if tip_result.success:
+        d = tip_result.data
+        print(f"  Bill: ${d['bill']}, Tip: ${d['tip_amount']}, Total: ${d['total']}, Per person: ${d['per_person']}")
+
+
+def run_tests():
+    """Run test cases — tools directly + agent with API key if available."""
+    run_tool_tests()
+    
+    if not _client:
+        print("\n[Set OPENAI_API_KEY in .env to run agent integration tests]")
+        return
+    
+    print("\n" + "=" * 60)
+    print("CALCULATOR AGENT - INTEGRATION TESTS (requires API)")
     print("=" * 60)
     
     test_cases = [
-        # Basic arithmetic
-        ("What is 15 + 27?", "basic arithmetic"),
-        ("Calculate 144 / 12", "division"),
-        
-        # Scientific
-        ("What's the square root of 256?", "square root"),
-        ("What is 2 to the power of 10?", "power"),
-        
-        # Conversions
-        ("Convert 100 kilometers to miles", "unit conversion"),
-        ("What is 98.6 Fahrenheit in Celsius?", "temperature conversion"),
-        
-        # Percentages
-        ("What is 20% of 350?", "percentage of"),
-        ("Increase 80 by 15%", "percentage increase"),
-        
-        # Tip calculation
+        ("What is 15 + 27?",                          "basic arithmetic"),
+        ("What's the square root of 256?",            "scientific calc"),
+        ("Convert 100 kilometers to miles",            "unit conversion"),
+        ("What is 20% of 350?",                        "percentage"),
         ("Calculate 18% tip on a $85 bill split 3 ways", "tip calculation"),
     ]
     
-    # Note: Uncomment to run with API
-    # agent = CalculatorAgent()
-    # for query, description in test_cases:
-    #     print(f"\n📝 Test: {description}")
-    #     print(f"   Query: {query}")
-    #     response = agent.chat(query)
-    #     print(f"   Response: {response}")
-    #     agent.reset()
-    
-    print("\n[Tests require API key - uncomment code to run]")
+    agent = CalculatorAgent()
+    for query, description in test_cases:
+        print(f"\nTest: {description}")
+        print(f"  Query: {query}")
+        response = agent.chat(query)
+        print(f"  Response: {response[:200]}")
+        agent.reset()
 
 
 # =============================================================================

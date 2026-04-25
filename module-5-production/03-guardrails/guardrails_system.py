@@ -19,11 +19,16 @@ from datetime import datetime
 from enum import Enum
 from abc import ABC, abstractmethod
 import hashlib
-from openai import OpenAI
-from dotenv import load_dotenv
 
-load_dotenv()
-client = OpenAI()
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+except ImportError:
+    _openai_client = None
+
+client = _openai_client  # backward compat
 
 
 # =============================================================================

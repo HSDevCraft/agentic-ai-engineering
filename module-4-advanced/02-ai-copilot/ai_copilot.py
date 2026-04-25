@@ -22,11 +22,18 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from openai import OpenAI
-from dotenv import load_dotenv
+try:
+    from openai import OpenAI
+    from dotenv import load_dotenv
+    load_dotenv()
+    _client = OpenAI(api_key=os.getenv("OPENAI_API_KEY")) if os.getenv("OPENAI_API_KEY") else None
+    _openai_available = True
+except ImportError:
+    _openai_available = False
+    _client = None
+    OpenAI = None
 
-load_dotenv()
-client = OpenAI()
+client = _client  # backward compat
 
 
 # =============================================================================
