@@ -382,7 +382,7 @@ async def load_test(
 ## 7. CI/CD Integration
 
 ```yaml
-# .github/workflows/ai-tests.yml
+# Example .github/workflows/ai-tests.yml
 
 test:
   runs-on: ubuntu-latest
